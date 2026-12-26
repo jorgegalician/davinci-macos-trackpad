@@ -35,7 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         coordinator.onStatusAppearanceChanged = { [weak self] in
             self?.updateStatusItemAppearance()
         }
+        coordinator.updates.onAvailabilityChanged = { [weak self] in
+            self?.updateStatusItemAppearance()
+        }
+        coordinator.updates.onWillShowUpdater = { [weak self] in
+            // Otherwise popoverDidClose would reactivate Resolve on top of the update window.
+            self?.previousActiveApp = nil
+            self?.popover?.performClose(nil)
+        }
         updateStatusItemAppearance()
+        coordinator.updates.start()
 
         // If Accessibility permission isn't granted yet, open the popover right away so setup is effortless.
         if !coordinator.accessibility.isTrusted {
@@ -119,6 +128,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         menu.addItem(.separator())
 
+        if coordinator.updates.isSupported {
+            let updateItem = NSMenuItem(
+                title: coordinator.updates.availableVersion.map { "Install Version \($0)…" } ?? "Check for Updates…",
+                action: #selector(checkForUpdatesFromMenu),
+                keyEquivalent: ""
+            )
+            updateItem.target = self
+            menu.addItem(updateItem)
+        }
+
         let quitItem = NSMenuItem(
             title: "Quit ResolveTrackpad",
             action: #selector(quitFromMenu),
@@ -141,6 +160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         coordinator?.toggleZoomCenter(showHUD: true)
     }
 
+    @objc private func checkForUpdatesFromMenu() {
+        coordinator?.updates.checkForUpdates()
+    }
+
     @objc private func quitFromMenu() {
         coordinator?.shutdown()
         NSApplication.shared.terminate(nil)
@@ -150,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = statusItem?.button, let coordinator else { return }
 
         let symbolName: String
-        let tooltip: String
+        var tooltip: String
         var alpha: CGFloat = 1.0
 
         switch coordinator.runtimeStatus {
@@ -175,13 +198,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             alpha = 0.78
         }
 
+        let availableVersion = coordinator.updates.availableVersion
+        if let availableVersion {
+            tooltip += "\nVersion \(availableVersion) is available"
+        }
+
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "ResolveTrackpad")?
             .withSymbolConfiguration(config)
         {
             image.isTemplate = true
             button.image = image
-            button.title = ""
+            button.imagePosition = .imageLeading
+            button.title = availableVersion == nil ? "" : "↑"
         } else {
             // Final text fallback guarantees the LSUIElement menu bar app is never invisible.
             button.image = nil

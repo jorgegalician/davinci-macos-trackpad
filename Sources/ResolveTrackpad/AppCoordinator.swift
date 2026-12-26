@@ -48,6 +48,7 @@ final class AppCoordinator {
     let synthesizer: EventSynthesizer
     let tapController: GestureTapController
     let hud: HUDNotificationController
+    let updates = UpdateController()
 
     private(set) var isTapActive: Bool = false
     private(set) var telemetry = GestureTelemetry()

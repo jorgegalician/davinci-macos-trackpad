@@ -3,9 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="ResolveTrackpad"
-DIST_DIR="$ROOT_DIR/dist"
+DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
-SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+BUNDLE_ID="com.resolvetrackpad.app"
+source "$ROOT_DIR/scripts/signing.sh"
 
 INSTALL=false
 OPEN_APP=false
@@ -22,6 +23,28 @@ for arg in "$@"; do
   esac
 done
 
+if [[ -n "${VERSION:-}${BUILD_NUMBER:-}" ]]; then
+  VERSION="${VERSION:-}"
+  BUILD_NUMBER="${BUILD_NUMBER:-}"
+  if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Expected VERSION=x.y.z and a positive integer BUILD_NUMBER" >&2
+    exit 1
+  fi
+else
+  # Local builds sort after the release they contain and before the next one.
+  # Release 1.0.0 is build 1 and each later release adds one.
+  VERSION=1.0.0
+  BUILD_NUMBER=1
+  TAGS="$(git -C "$ROOT_DIR" tag --merged HEAD --sort=-v:refname 'v[0-9]*' 2>/dev/null || true)"
+  if [[ -n "$TAGS" ]]; then
+    LATEST="${TAGS%%$'\n'*}"
+    VERSION="${LATEST#v}"
+    BUILD_NUMBER="$(($(wc -l <<<"$TAGS")))"
+    AHEAD="$(git -C "$ROOT_DIR" rev-list --count "$LATEST..HEAD")"
+    if [[ "$AHEAD" -gt 0 ]]; then BUILD_NUMBER="$BUILD_NUMBER.$AHEAD"; fi
+  fi
+fi
+
 CACHE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/resolvetrackpad-build.XXXXXX")"
 STAGING=""
 cleanup() {
@@ -33,28 +56,32 @@ cleanup() {
 trap cleanup EXIT
 export CLANG_MODULE_CACHE_PATH="$CACHE_ROOT/clang-cache"
 
-echo "==> Building $APP_NAME (release)..."
+echo "==> Building $APP_NAME $VERSION ($BUILD_NUMBER) for Apple silicon and Intel..."
 cd "$ROOT_DIR"
-swift build -c release --disable-sandbox
-
-BINARY_PATH="$(swift build -c release --disable-sandbox --show-bin-path)/$APP_NAME"
-if [[ ! -f "$BINARY_PATH" ]]; then
-  echo "Error: release binary not found at $BINARY_PATH" >&2
-  exit 1
-fi
+BINARIES=()
+for arch in arm64 x86_64; do
+  build=(swift build -c release --disable-sandbox --triple "$arch-apple-macosx14.0")
+  "${build[@]}"
+  BINARIES+=("$("${build[@]}" --show-bin-path)/$APP_NAME")
+done
 
 echo "==> Generating AppIcon.icns..."
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Frameworks"
 swift -module-cache-path "$CACHE_ROOT/swift-cache" "$ROOT_DIR/scripts/generate-icon.swift" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
 echo "==> Assembling $APP_BUNDLE..."
-cp "$BINARY_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+lipo -create "${BINARIES[@]}" -output "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP_BUNDLE/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$APP_BUNDLE/Contents/Info.plist"
+ditto "$SPARKLE_DIR/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+cp "$SPARKLE_DIR/LICENSE" "$APP_BUNDLE/Contents/Resources/Sparkle-LICENSE.txt"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
 echo "==> Code signing $APP_BUNDLE (identity: $SIGN_IDENTITY)..."
-codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "com.resolvetrackpad.app" "$APP_BUNDLE"
+# No --deep: it would strip the entitlements from Sparkle's own signed helpers.
+codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "==> Built: $APP_BUNDLE"

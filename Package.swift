@@ -16,6 +16,9 @@ let package = Package(
             targets: ["ResolveTrackpad"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
+    ],
     targets: [
         .target(
             name: "ResolveTrackpadCore",
@@ -26,7 +29,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "ResolveTrackpad",
-            dependencies: ["ResolveTrackpadCore"],
+            dependencies: [
+                "ResolveTrackpadCore",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             path: "Sources/ResolveTrackpad",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -35,7 +41,8 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("Carbon"),
-                .linkedFramework("ServiceManagement")
+                .linkedFramework("ServiceManagement"),
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         ),
         .testTarget(

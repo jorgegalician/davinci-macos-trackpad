@@ -34,6 +34,11 @@ struct MenuBarPopoverView: View {
                 Divider()
             }
 
+            if let version = coordinator.updates.availableVersion {
+                updateBanner(version: version)
+                Divider()
+            }
+
             Picker("", selection: $selectedTab) {
                 ForEach(PopoverTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
@@ -160,6 +165,23 @@ struct MenuBarPopoverView: View {
         }
         .padding(11)
         .background(Color.orange.opacity(0.09))
+    }
+
+    private func updateBanner(version: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(Color.accentColor)
+            Text("Version \(version) is available.")
+                .font(.system(size: 11.5, weight: .medium))
+            Spacer()
+            Button("Install…") {
+                coordinator.updates.checkForUpdates()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(11)
+        .background(Color.accentColor.opacity(0.09))
     }
 
     // MARK: - Gestures Tab
@@ -433,6 +455,18 @@ struct MenuBarPopoverView: View {
             .foregroundStyle(.secondary)
 
             Spacer()
+
+            if coordinator.updates.isSupported {
+                Button("Check for Updates…") {
+                    coordinator.updates.checkForUpdates()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .help("ResolveTrackpad \(coordinator.updates.currentVersion)")
+
+                Spacer()
+            }
 
             Button("Quit") {
                 coordinator.shutdown()

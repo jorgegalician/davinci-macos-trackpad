@@ -2,6 +2,8 @@
 
 # ResolveTrackpad
 
+[Download for macOS](https://github.com/jorgegalician/davinci-macos-trackpad/releases/latest) · [Install](#install)
+
 Native macOS menu bar utility that brings smooth, Ableton-like trackpad navigation and full [PinchZoom for Resolve](https://pinchzoomresolve.com/) functionality to **DaVinci Resolve** (Free & Studio).
 
 ## Features
@@ -17,20 +19,34 @@ Native macOS menu bar utility that brings smooth, Ableton-like trackpad navigati
 - **Double-Tap to Fit**: Two-finger double-tap toggles Zoom to Fit (`⇧Z`) and jumps right back.
 - **Zero Background Bloat**: Menu bar only (`LSUIElement`), active exclusively when DaVinci Resolve is the frontmost window, with native Launch at Login (`SMAppService`).
 
-## Build & Install
+## Install
 
-Requires macOS 14+ and Xcode / Swift 6 toolchain.
+Requires macOS 14 or later, on Apple silicon or Intel.
+
+1. Open the [downloaded DMG](https://github.com/jorgegalician/davinci-macos-trackpad/releases/latest) and drag **ResolveTrackpad.app** to **Applications**. Eject the DMG and open the app from Applications.
+2. The app is not notarized by Apple, so macOS blocks the first launch. If you trust the download, go to *System Settings → Privacy & Security*, scroll to **Security** and click **Open Anyway**. See [Apple's instructions](https://support.apple.com/en-us/102445).
+3. Follow [First-Time Setup](#first-time-setup).
+
+## Updates
+
+Click **Check for Updates…** in the menu bar popover, or right-click the menu bar icon. On the second launch, the app asks whether to check automatically. When an automatic check finds a new version, an arrow appears next to the menu bar icon and nothing interrupts Resolve.
+
+## Build from Source
+
+Requires macOS 14+ and Xcode with a Swift 6 toolchain.
 
 ```bash
-# Run unit tests
-swift test
+# Run all checks
+./scripts/verify.sh
 
-# Build & ad-hoc sign dist/ResolveTrackpad.app
+# Build & sign dist/ResolveTrackpad.app
 ./scripts/build-app.sh
 
 # Build, install into /Applications, and launch
 ./scripts/build-app.sh --install --open
 ```
+
+Without the release certificate, builds are ad-hoc signed. macOS then treats every rebuild as a new app, so you need to remove and re-add it under Accessibility each time. Maintainers: see [Releasing](docs/releasing.md).
 
 ## First-Time Setup
 

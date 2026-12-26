@@ -22,6 +22,18 @@
     <string>1.0.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/jorgegalician/davinci-macos-trackpad/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>v3ZUmU+I2GiUd2qmmgy9B3sfXTfuIhE7iWWhd6V2k8Q=</string>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SURequireFeedBundleIdentifier</key>
+    <true/>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
