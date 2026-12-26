@@ -11,10 +11,10 @@ final class EventSynthesizer: @unchecked Sendable {
     static let syntheticEventTag: Int64 = 0x5254_5041_4400
 
     private let lock = NSLock()
-    private let watchdogQueue = DispatchQueue(label: "com.resolvetrackpad.option-watchdog")
-    private var isHoldingVirtualOption: Bool = false
+    private let watchdogQueue = DispatchQueue(label: "com.resolvetrackpad.modifier-watchdog")
+    private var modifierHold = ZoomModifierHold()
     private var holdGeneration: UInt64 = 0
-    private var optionWatchdog: DispatchWorkItem?
+    private var modifierWatchdog: DispatchWorkItem?
 
     func emitZoomScroll(
         _ command: SyntheticZoomScroll,
@@ -22,16 +22,6 @@ final class EventSynthesizer: @unchecked Sendable {
         syncVirtualOptionKey: Bool
     ) {
         let source = CGEventSource(stateID: .hidSystemState)
-
-        if syncVirtualOptionKey && command.modifier == .option {
-            if command.phase.isTerminal {
-                releaseVirtualOptionIfNeeded(expectedGeneration: nil, source: source)
-            } else {
-                holdVirtualOptionIfNeeded(source: source)
-            }
-        } else if command.phase.isTerminal {
-            releaseVirtualOptionIfNeeded(expectedGeneration: nil, source: source)
-        }
 
         let units: CGScrollEventUnit = command.isContinuous ? .pixel : .line
         guard let scrollEvent = CGEvent(
@@ -58,7 +48,27 @@ final class EventSynthesizer: @unchecked Sendable {
         }
 
         scrollEvent.flags = cgFlags(for: command.modifier)
-        scrollEvent.post(tap: .cghidEventTap)
+
+        // Hold the lock across all posts so the watchdog can't release the key before the scroll lands.
+        lock.lock()
+        defer { lock.unlock() }
+
+        let steps = modifierHold.steps(
+            for: command.modifier,
+            isTerminal: command.phase.isTerminal,
+            pressesKey: syncVirtualOptionKey && command.modifier == .option
+        )
+        for step in steps {
+            switch step {
+            case let .press(modifier):
+                postModifierKey(modifier, down: true, source: source)
+            case .scroll:
+                scrollEvent.post(tap: .cghidEventTap)
+            case let .release(modifier):
+                postModifierKey(modifier, down: false, source: source)
+            }
+        }
+        rescheduleWatchdogLocked()
     }
 
     func emitScrub(_ command: ScrubCommand, toPID targetPID: pid_t) {
@@ -107,8 +117,7 @@ final class EventSynthesizer: @unchecked Sendable {
 
     /// Always call when a pinch ends (including discrete mode), DaVinci Resolve loses focus, or taps disable.
     func releaseAllVirtualModifiers() {
-        let source = CGEventSource(stateID: .hidSystemState)
-        releaseVirtualOptionIfNeeded(expectedGeneration: nil, source: source)
+        releaseModifier(ifGeneration: nil)
     }
 
     // MARK: - Private
@@ -140,68 +149,53 @@ final class EventSynthesizer: @unchecked Sendable {
         }
     }
 
-    private func holdVirtualOptionIfNeeded(source: CGEventSource?) {
-        lock.lock()
-        defer { lock.unlock() }
+    /// Releases the virtual modifier if a pinch stalls without delivering its terminal event.
+    private func rescheduleWatchdogLocked() {
+        modifierWatchdog?.cancel()
+        modifierWatchdog = nil
+        holdGeneration &+= 1
+        guard modifierHold.owned != nil else { return }
 
-        let currentHIDFlags = CGEventSource.flagsState(.hidSystemState)
-        let alreadyHeldPhysically = !isHoldingVirtualOption && currentHIDFlags.contains(.maskAlternate)
-
-        if !isHoldingVirtualOption && !alreadyHeldPhysically {
-            if let keyDown = CGEvent(
-                keyboardEventSource: source,
-                virtualKey: CGKeyCode(kVK_Option),
-                keyDown: true
-            ) {
-                // Preserve any other currently held modifiers (e.g., Shift/Command).
-                keyDown.flags = currentHIDFlags.union(.maskAlternate)
-                keyDown.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
-                keyDown.post(tap: .cghidEventTap)
-                isHoldingVirtualOption = true
-            }
+        let generation = holdGeneration
+        let work = DispatchWorkItem { [weak self] in
+            self?.releaseModifier(ifGeneration: generation)
         }
-
-        if isHoldingVirtualOption {
-            holdGeneration &+= 1
-            let generation = holdGeneration
-            optionWatchdog?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                let watchdogSource = CGEventSource(stateID: .hidSystemState)
-                self.releaseVirtualOptionIfNeeded(expectedGeneration: generation, source: watchdogSource)
-            }
-            optionWatchdog = work
-            watchdogQueue.asyncAfter(deadline: .now() + 0.28, execute: work)
-        }
+        modifierWatchdog = work
+        watchdogQueue.asyncAfter(deadline: .now() + 0.28, execute: work)
     }
 
-    private func releaseVirtualOptionIfNeeded(expectedGeneration: UInt64?, source: CGEventSource?) {
+    private func releaseModifier(ifGeneration expected: UInt64?) {
         lock.lock()
         defer { lock.unlock() }
 
-        if let expected = expectedGeneration, expected != holdGeneration {
-            // An obsolete watchdog woke up after a newer hold started; ignore it.
+        // An obsolete watchdog may wake up after a newer hold started; ignore it.
+        if let expected, expected != holdGeneration { return }
+
+        if let modifier = modifierHold.release() {
+            postModifierKey(modifier, down: false, source: CGEventSource(stateID: .hidSystemState))
+        }
+        rescheduleWatchdogLocked()
+    }
+
+    private func postModifierKey(_ modifier: ZoomModifier, down: Bool, source: CGEventSource?) {
+        let keyCode: Int = switch modifier {
+        case .option: kVK_Option
+        case .command: kVK_Command
+        case .shift: kVK_Shift
+        }
+        guard let event = CGEvent(
+            keyboardEventSource: source,
+            virtualKey: CGKeyCode(keyCode),
+            keyDown: down
+        ) else {
             return
         }
-
-        optionWatchdog?.cancel()
-        optionWatchdog = nil
-
-        guard isHoldingVirtualOption else { return }
-        isHoldingVirtualOption = false
-        holdGeneration &+= 1
-
-        if let keyUp = CGEvent(
-            keyboardEventSource: source,
-            virtualKey: CGKeyCode(kVK_Option),
-            keyDown: false
-        ) {
-            // Strip ONLY Option so any unrelated physical modifiers (Cmd, Shift, Ctrl) stay intact.
-            let remainingFlags = CGEventSource.flagsState(.hidSystemState).subtracting(.maskAlternate)
-            keyUp.flags = remainingFlags
-            keyUp.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
-            keyUp.post(tap: .cghidEventTap)
-        }
+        // Change ONLY this modifier so any unrelated physical modifiers stay intact.
+        let current = CGEventSource.flagsState(.hidSystemState)
+        let flag = cgFlags(for: modifier)
+        event.flags = down ? current.union(flag) : current.subtracting(flag)
+        event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+        event.post(tap: .cghidEventTap)
     }
 
     /// Resolves the virtual key code for an ASCII letter on the active macOS keyboard layout
