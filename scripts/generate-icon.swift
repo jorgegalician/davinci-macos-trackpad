@@ -109,42 +109,26 @@ func renderIconPNG(size: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
-func appendUInt32BE(_ value: UInt32, to data: inout Data) {
-    var big = value.bigEndian
-    withUnsafeBytes(of: &big) { data.append(contentsOf: $0) }
+// Let iconutil build the container. The 16 and 32 px entries need Apple's ARGB encoding: PNG data
+// in those chunks shows up as colored noise in small icons on non-Retina displays.
+let iconset = FileManager.default.temporaryDirectory
+    .appendingPathComponent("ResolveTrackpad-\(UUID().uuidString).iconset")
+try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+
+for points in [16, 32, 128, 256, 512] {
+    try renderIconPNG(size: points)
+        .write(to: iconset.appendingPathComponent("icon_\(points)x\(points).png"))
+    try renderIconPNG(size: points * 2)
+        .write(to: iconset.appendingPathComponent("icon_\(points)x\(points)@2x.png"))
 }
 
-// Standard Apple .icns PNG-backed chunk types (macOS 10.7+)
-let iconChunks: [(String, Int)] = [
-    ("icp4", 16),   // 16x16
-    ("icp5", 32),   // 32x32
-    ("ic11", 32),   // 16x16@2x
-    ("ic12", 64),   // 32x32@2x
-    ("ic07", 128),  // 128x128
-    ("ic13", 256),  // 128x128@2x
-    ("ic08", 256),  // 256x256
-    ("ic14", 512),  // 256x256@2x
-    ("ic09", 512),  // 512x512
-    ("ic10", 1024)  // 512x512@2x
-]
-
-var pngCache: [Int: Data] = [:]
-var body = Data()
-
-for (chunkType, px) in iconChunks {
-    let png = pngCache[px] ?? {
-        let rendered = renderIconPNG(size: px)
-        pngCache[px] = rendered
-        return rendered
-    }()
-    body.append(contentsOf: chunkType.utf8)
-    appendUInt32BE(UInt32(8 + png.count), to: &body)
-    body.append(png)
+let iconutil = Process()
+iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+iconutil.arguments = ["--convert", "icns", "--output", outputURL.path, iconset.path]
+try iconutil.run()
+iconutil.waitUntilExit()
+try? FileManager.default.removeItem(at: iconset)
+guard iconutil.terminationStatus == 0 else {
+    fputs("iconutil failed to create \(outputURL.path)\n", stderr)
+    exit(1)
 }
-
-var icns = Data()
-icns.append(contentsOf: "icns".utf8)
-appendUInt32BE(UInt32(8 + body.count), to: &icns)
-icns.append(body)
-
-try icns.write(to: outputURL)
